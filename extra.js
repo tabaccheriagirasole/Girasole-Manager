@@ -20,8 +20,16 @@ function fattura(u){const enc=(new TextDecoder().decode(u.subarray(0,120)).match
    tot:+val(g,'ImportoTotaleDocumento')||iva.reduce((t,r)=>t+r.imp+r.iva,0),scad:val(b,'DataScadenzaPagamento'),
    righe:tg(b,'DettaglioLinee').map(r=>[val(r,'Descrizione'),val(r,'Quantita'),+val(r,'PrezzoTotale')]),xml:x.length<700000?x:''};
   if(f.num&&f.data){S.fatture[(f.piva+'_'+f.num+'_'+f.data).replace(/\W/g,'-')]=f;n++}}return n}
+const latin=u=>{let r='';for(let i=0;i<u.length;i+=32768)r+=String.fromCharCode(...u.subarray(i,i+32768));return r},byte=t=>Uint8Array.from(t,c=>c.charCodeAt(0));
+// allegati di una email (.eml), anche annidata come nella PEC
+function allegati(m,out=[]){const i=m.search(/\r?\n\r?\n/);if(i<0)return out;const h=m.slice(0,i).replace(/\r?\n[ \t]+/g,' '),corpo=m.slice(i).replace(/^\r?\n\r?\n/,''),riga=n=>(h.match(new RegExp('^'+n+':(.*)$','im'))||[,''])[1];
+ const tipo=riga('Content-Type'),enc=riga('Content-Transfer-Encoding').trim().toLowerCase(),b=tipo.match(/boundary="?([^";]+)/i);
+ if(b){for(const p of corpo.split('--'+b[1]).slice(1))if(!p.startsWith('--'))allegati(p.replace(/^\r?\n/,'').replace(/\r?\n$/,''),out);return out}
+ const d=enc=='base64'?atob(corpo.replace(/\s/g,'')):enc=='quoted-printable'?corpo.replace(/=\r?\n/g,'').replace(/=([0-9A-F]{2})/gi,(_,x)=>String.fromCharCode(parseInt(x,16))):corpo;
+ if(/message\/rfc822/i.test(tipo))return allegati(d,out);
+ const n=((riga('Content-Disposition')+';'+tipo).match(/(?:file)?name="?([^";]+)/i)||[])[1];if(n&&/\.(xml|p7m|zip)$/i.test(n.trim()))out.push([n.trim(),byte(d)]);return out}
 async function importa(nomeFile,u){const n=nomeFile.toLowerCase();if(n.endsWith('.zip')){let t=0;for(const z of Object.values((await JSZip.loadAsync(u)).files))if(!z.dir)t+=await importa(z.name,await z.async('uint8array'));return t}
- if(/metadato/.test(n))return 0;if(n.endsWith('.p7m'))return fattura(p7m(u));return n.endsWith('.xml')?fattura(u):0}
+ if(/metadato|_mt_\d+\.xml$/.test(n))return 0;if(n.endsWith('.eml')){let t=0;for(const a of allegati(latin(u)))t+=await importa(a[0],a[1]);return t}if(n.endsWith('.p7m'))return fattura(p7m(u));return n.endsWith('.xml')?fattura(u):0}
 $('#ff').onchange=async e=>{let t=0,ko=[];for(const f of e.target.files)try{t+=await importa(f.name,new Uint8Array(await f.arrayBuffer()))}catch{ko.push(f.name)}save();conta();alert(t+' fatture importate'+(ko.length?'. Non lette: '+ko.join(', '):''));e.target.value=''};
 const emessa=f=>S.piva&&f.piva==S.piva,segno=f=>f.tipo=='TD04'?-1:1,catf=f=>S.catf[f.piva]||'Altro';
 // cerca in banca un addebito di pari importo tra 5 giorni prima e 90 dopo la fattura
@@ -31,10 +39,12 @@ function conta(){const all=Object.entries(S.fatture).sort((a,b)=>b[1].data.local
  for(const [id,l,v] of [['#cm','Tutti i mesi',all.map(x=>x[1].data.slice(0,7))],['#ct','Tutte le categorie',all.map(x=>catf(x[1]))]]){const e=$(id),o=e.value;e.innerHTML=`<option value="">${l}</option>`+[...new Set(v)].map(c=>`<option>${esc(c)}</option>`).join('');e.value=o}
  vf=all.filter(([,f])=>f.data.startsWith($('#cm').value)&&(!$('#ct').value||catf(f)==$('#ct').value)&&(f.forn+f.num+f.tot+f.righe.join()).toLowerCase().includes($('#cq').value.toLowerCase()));
  const iva={};vf.forEach(([,f])=>f.iva.forEach(r=>{const k=(emessa(f)?'Vendite ':'Acquisti ')+(r.nat||r.al+'%');iva[k]??=[0,0];iva[k][0]+=r.imp*segno(f);iva[k][1]+=r.iva*segno(f)}));
- $('#lista').innerHTML=`<section><h2>Riepilogo IVA (imponibile, imposta)</h2>${tab(Object.entries(iva).map(([k,v])=>`<tr><td>${k}</td>${cel(v[0])}${cel(v[1])}</tr>`))}</section><br><section><h2>Fatture (${vf.length})</h2>${tab(vf.map(([id,f])=>`<tr><td>${f.data.split('-').reverse().join('/')}</td><td data-v="${id}">${esc(emessa(f)?f.cli:f.forn)}<br><small>n. ${esc(f.num)} ${f.scad?'· scad. '+f.scad:''}</small></td><td><button data-c="${id}">${esc(catf(f))}</button></td><td class="n">${eur(f.tot*segno(f))}</td><td>${pagata(f)?'<span class="g">importo trovato in banca</span>':''}</td></tr>`))}</section>`}
+ $('#lista').innerHTML=`<section><h2>Riepilogo IVA (imponibile, imposta)</h2>${tab(Object.entries(iva).map(([k,v])=>`<tr><td>${k}</td>${cel(v[0])}${cel(v[1])}</tr>`))}</section><br><section><h2>Fatture (${vf.length})</h2><label><input type="checkbox" id="tutte"> Seleziona tutte</label>${tab(vf.map(([id,f])=>`<tr><td><input type="checkbox" data-s="${id}" ${sel.has(id)?'checked':''}></td><td>${f.data.replace(/-/g,'/')}</td><td data-v="${id}">${esc(emessa(f)?f.cli:f.forn)}<br><small>n. ${esc(f.num)} ${f.scad?'· scad. '+f.scad:''}</small></td><td><button data-c="${id}">${esc(catf(f))}</button></td><td class="n">${eur(f.tot*segno(f))}</td><td>${pagata(f)?'<span class="g">importo trovato in banca</span>':''}</td></tr>`))}</section>`}
 $('#cbar').oninput=e=>{if(e.target.id!='ff')conta()};
 $('#piva').onclick=()=>{const p=prompt('La tua partita IVA (distingue le fatture emesse)',S.piva||'');if(p!==null){S.piva=p.trim();save();conta()}};
 $('#cats').onclick=()=>{const c=prompt('Categorie separate da virgola',S.cats);if(c){S.cats=c;save()}};
+const sel=new Set();
+$('#lista').onchange=e=>{const d=e.target.dataset.s;if(e.target.id=='tutte')for(const b of document.querySelectorAll('#lista [data-s]')){b.checked=e.target.checked;b.checked?sel.add(b.dataset.s):sel.delete(b.dataset.s)}else if(d)e.target.checked?sel.add(d):sel.delete(d)};
 $('#lista').onclick=e=>{const c=e.target.dataset.c,v=e.target.closest('[data-v]')?.dataset.v;
  if(c){const f=S.fatture[c],l=S.cats.split(','),n=prompt('Categoria per '+f.forn+':\n'+l.map((x,i)=>i+1+' '+x).join('\n'));if(l[n-1]){S.catf[f.piva]=l[n-1];save();conta()}}
  if(v){const f=S.fatture[v];$('#dlg').innerHTML=`<form method="dialog"><button>Chiudi</button> <button type="button" id="st2">Stampa / PDF</button> <button type="button" id="ox">Scarica XML</button></form><h3>${esc(f.forn)} → ${esc(f.cli)}</h3><p>${f.tipo} n. ${esc(f.num)} del ${f.data}</p>${tab(f.righe.map(r=>`<tr><td>${esc(r[0])}</td><td>${r[1]}</td>${cel(r[2])}</tr>`))}<h3>Totale ${eur(f.tot)}</h3>`;$('#dlg').showModal();
@@ -58,3 +68,25 @@ function ascolta(k){let primo=true;col(k).onSnapshot({includeMetadataChanges:tru
  au.onAuthStateChanged(u=>{if(u){if(S.uid&&S.uid!=u.uid)S.sy={};S.uid=uid=u.uid;pronti=0;K.forEach(ascolta)}else uid=null;$('#login').textContent=u?'Esci':'Accedi'});
  $('#login').onclick=()=>{if(uid)return au.signOut().then(()=>location.reload());const m=prompt('Email (lascia vuoto per accedere con Google)');if(m===null)return;
   (m?au.signInWithEmailAndPassword(m,prompt('Password')):au.signInWithPopup(new firebase.auth.GoogleAuthProvider())).catch(errore)}})();
+// esportazione PDF
+const soldi=v=>v.toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2}),giorno=d=>d.replace(/-/g,'/');
+function foglio(pdf,head,body){pdf.autoTable({head:[head],body,startY:(pdf.lastAutoTable?.finalY||20)+6,styles:{fontSize:8},headStyles:{fillColor:[11,79,138]}})}
+$('#bpdf').onclick=()=>{if(!vis.length)return alert('Nessun movimento da esportare');const pdf=new jspdf.jsPDF(),t=f=>soldi(somma(vis.filter(f)));pdf.text('Girasole-Manager - Banca',14,16);
+ foglio(pdf,['Entrate','Uscite','Netto','Movimenti'],[[t(m=>m.v>0),t(m=>m.v<0),t(()=>1),vis.length]]);
+ foglio(pdf,['Categoria','Importo'],gruppi(vis,cat).map(([k,v])=>[k,soldi(somma(v))]));
+ foglio(pdf,['Data','Descrizione','Categoria','Importo EUR'],vis.map(m=>[giorno(m.data),m.d,cat(m),soldi(m.v)]));pdf.save('banca.pdf')};
+$('#fpdf').onclick=()=>{const L=vf.filter(([id])=>!sel.size||sel.has(id));if(!L.length)return alert('Nessuna fattura da esportare');const pdf=new jspdf.jsPDF();
+ L.forEach(([,f],i)=>{if(i)pdf.addPage();pdf.lastAutoTable=null;pdf.setFontSize(12);pdf.text([f.forn,'P.IVA '+f.piva,'Cliente: '+f.cli,f.tipo+' n. '+f.num+' del '+giorno(f.data)],14,14);
+  pdf.lastAutoTable={finalY:30};foglio(pdf,['Descrizione','Quantità','Importo'],f.righe.map(r=>[r[0],r[1],soldi(r[2])]));
+  foglio(pdf,['IVA','Imponibile','Imposta'],f.iva.map(r=>[r.nat||r.al+'%',soldi(r.imp),soldi(r.iva)]));
+  foglio(pdf,['Totale documento EUR','Scadenza'],[[soldi(f.tot),f.scad?giorno(f.scad):'']])});
+ pdf.save(L.length==1?'fattura.pdf':'fatture_'+L.length+'.pdf')};
+// frecce di ordinamento sulle colonne
+const COL={'Confronto mensile':['Mese','Entrate','Uscite','Netto'],'Categorie':['Categoria','Importo'],'Principali controparti':['Controparte','Importo'],'Addebiti ricorrenti':['Addebito','Importo medio'],'Movimenti':['Data','Descrizione','Importo'],'Riepilogo IVA':['Aliquota','Imponibile','Imposta'],'Fatture':['','Data','Soggetto','Categoria','Totale','Banca']};
+const chiave=td=>{const t=td?.textContent.trim()||'';if(/€$/.test(t))return +t.replace(/[^\d,-]/g,'').replace(',','.');return t.replace(/^(\d\d)\/(\d\d)\/(\d{4})/,'$3/$2/$1')};
+function riordina(tb,k){const o=U.sort?.[k];if(!o)return;const h=tb.tHead.rows[0].cells[o.c];h.dataset.d=o.d;const b=tb.tBodies[0];[...b.rows].sort((a,c)=>{const x=chiave(a.cells[o.c]),y=chiave(c.cells[o.c]);return o.d*(typeof x=='number'&&typeof y=='number'?x-y:String(x).localeCompare(String(y),'it',{numeric:true}))}).forEach(r=>b.append(r))}
+function frecce(){for(const sec of document.querySelectorAll('main section,#lista section')){const nome=Object.keys(COL).find(n=>sec.querySelector('h2').textContent.includes(n));
+  if(nome)sec.querySelectorAll('table').forEach((tb,i)=>{if(tb.tHead)return;const k=nome+i,tr=tb.createTHead().insertRow();COL[nome].forEach((t,c)=>{const th=document.createElement('th');th.textContent=t;if(t)th.onclick=()=>{U.sort??={};U.sort[k]={c,d:U.sort[k]?.c==c?-U.sort[k].d:1};save();tb.tHead.querySelectorAll('th').forEach(x=>delete x.dataset.d);riordina(tb,k)};else th.className='no';tr.append(th)});riordina(tb,k)});
+  const p=[...sec.querySelectorAll(':scope>p.g,:scope>p.r')];if(p.length>1){const b=document.createElement('button'),su=U.file==1;b.textContent='Estratti '+(su?'▲':'▼');b.title='Ordina gli estratti per data';b.onclick=()=>{U.file=su?-1:1;save();disegna()};p[0].before(b);if(su)b.after(...p.reverse())}}
+ for(const b of document.querySelectorAll('[data-a]')){const [i,t]={su:['◀','Sposta il riquadro prima'],giu:['▶','Sposta il riquadro dopo'],w:['⤢','Allarga o restringi il riquadro']}[b.dataset.a];b.textContent=i;b.title=t}}
+const disegna0=disegna,conta0=conta;disegna=()=>{disegna0();frecce()};conta=()=>{conta0();frecce()};
