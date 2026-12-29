@@ -1,0 +1,80 @@
+<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Girasole-Manager</title><link rel="manifest" href="manifest.json"><link rel="icon" href="favicon.png"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="theme-color" content="#0b4f8a">
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#eaf4fc;color:#12324d}header{background:linear-gradient(135deg,#0b4f8a,#2196d8);color:#fff;padding:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}h1{font-size:1.2rem;margin:0 auto 0 0}
+button,select,input,.b{font:inherit;padding:7px 10px;border-radius:8px;border:1px solid #9cc7e8;background:#fff;color:#0b4f8a}#bar,main{padding:10px}#bar{display:flex;flex-wrap:wrap;gap:6px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}section{background:#fff;border-radius:14px;padding:12px;box-shadow:0 2px 8px #0b4f8a22;overflow:auto;max-height:480px}.w{grid-column:1/-1}h2{font-size:1rem;margin:0 0 8px;display:flex;gap:4px}h2 span{margin-right:auto}h2 button{padding:0 7px}
+table{width:100%;border-collapse:collapse;font-size:.85rem}td{padding:4px;border-bottom:1px solid #dcebf7}.n{text-align:right;white-space:nowrap}.g{color:#14804a}.r{color:#c0392b}i{display:block;height:6px;background:#2196d8;border-radius:3px}svg{width:100%}
+#bar select,#bar input,#cbar select,#cbar input{border:2px solid #2196d8;border-radius:20px;background:linear-gradient(#fff,#e3f2fd);box-shadow:0 2px 6px #0b4f8a22;font-weight:600}
+section h2{background:linear-gradient(135deg,#0b4f8a,#2196d8);color:#fff;margin:-12px -12px 8px;padding:8px 12px}tr:nth-child(even){background:#2196d812}tr:hover{background:#2196d830}
+#cbar{padding:10px;display:flex;flex-wrap:wrap;gap:6px}#conta{display:none}body.c #conta{display:block}body.c #bar,body.c main,body.c #csv,body.c #del,body.c header label{display:none}#lista{padding:0 10px}dialog{width:min(800px,92vw);border-radius:12px}
+[data-t=s]{color-scheme:dark}[data-t=s] body,[data-t=s] dialog{background:#0c1a27;color:#dcecfa}[data-t=s] section{background:#132a3e}[data-t=s] :is(#bar,#cbar) :is(input,select),[data-t=s] button,[data-t=s] .b{background:#173752;color:#dcecfa}[data-t=s] td{border-color:#24475f}[data-t=s] .g{color:#5fd39a}[data-t=s] .r{color:#ff8a7a}
+</style></head><body>
+<header><h1><img src="icon-192.png" alt="" width="34" height="34" style="vertical-align:middle"> Girasole-Manager <small>v5</small></h1><button id="vb">Banca</button><button id="vc">Contabilità</button><button id="tema">Tema</button><button id="login">Accedi</button><label class="b">Carica PDF<input id="f" type="file" accept="application/pdf" multiple hidden></label><button id="csv">CSV</button><button id="del">Svuota</button></header>
+<div id="bar"><select id="mese"></select><select id="cat"></select><input id="q" placeholder="Cerca"><span id="tog"></span></div><div id="st" style="padding:0 12px"></div><main></main><div id="conta"><div id="cbar"><label class="b">Importa fatture<input id="ff" type="file" accept=".xml,.p7m,.zip" multiple hidden></label><select id="cm"></select><select id="ct"></select><input id="cq" placeholder="Cerca fattura"><button id="piva">La mia P.IVA</button><button id="cats">Categorie</button><button id="ccsv">CSV</button></div><div id="lista"></div></div><dialog id="dlg"></dialog>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+const $=s=>document.querySelector(s),load=(k,d)=>{try{return JSON.parse(localStorage[k])}catch{return d}},save=()=>{try{idb(S);window.cloud?.();localStorage.ui=JSON.stringify(U)}catch{$('#st').textContent='Memoria piena: esporta il CSV.'}};
+let S={files:{},regole:{}},U=load('ui',{ord:['sintesi','saldo','mesi','categorie','contro','ricorrenti','movimenti'],off:[],wide:['movimenti']});
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const CAT=[['Incassi POS',/Accredito POS/i],['Versamenti contanti',/Versamento contanti|Vers\.contanti/i],['Gratta e Vinci',/GRATTA/i],['Commissioni e banca',/Commiss|Canone|bollo|sconto comm/i],['Mutui e finanziamenti',/Finanziamento|MUTUO|LEASE/i],['Tasse e contributi',/F24|INPS|tribut/i],['Utenze',/ENEL|TIM |Vodafone|gas |energia/i],['Addebiti diretti',/ADUE|Mandato/i],['Bonifici',/Bonifico/i],['Prelievi',/Preliev/i]];
+const chi=m=>(m.d.match(/a favore di:\s*(.+?)(?=\s\d{8}|$)/i)||m.d.match(/MITT\.:\s*(.+?)\s*COD/)||m.d.match(/NOME:\s*(.+?)(?:MANDATO|$)/i)||m.d.match(/(?:disposto da|a favore di):?\s*(.+?)(?:COD|$)/i)||[,m.d.slice(0,32)])[1].trim();
+const cat=m=>S.regole[chi(m)]||(CAT.find(c=>c[1].test(m.d))||['Altro'])[0];
+const num=t=>parseFloat(t.replace(/\./g,'').replace(',','.'));
+const eur=v=>v.toLocaleString('it-IT',{style:'currency',currency:'EUR'});
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+function imp(w,W){const a=w.filter(v=>v.x1>.6*W&&v.x>.5*W),m=a.map(v=>v.t).join('').replace(/\s/g,'').match(/\d{1,3}(\.?\d{3})*,\d\d/g);
+ if(!m)return 0;const u=a.filter(v=>/\d/.test(v.t)).at(-1),neg=u.x<.75*W;return num(m.at(-1))*(neg?-1:1)}
+async function rileggi(o,c,y,W,v){const k=document.createElement('canvas'),w=Math.round(W*.26);k.width=w*2+40;k.height=112;const g=k.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,k.width,112);g.drawImage(c,W*.62,y-18,w,36,20,20,w*2,72);
+ const m=(await o.recognize(k)).data.text.replace(/\s/g,'').match(/\d{1,3}(\.?\d{3})*,\d\d/g);if(!m)return v;const n=num(m.at(-1));return n>=Math.abs(v)?n*(v<0?-1:1):v}
+async function leggi(file){
+ const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,R={mov:[],ini:null,fin:null,diag:[]};let ocr,cifre,fine=false;
+ for(let p=1;p<=pdf.numPages&&!fine;p++){
+  $('#st').textContent=`${file.name}: pagina ${p} di ${pdf.numPages}…`;
+  const pg=await pdf.getPage(p),vp=pg.getViewport({scale:3}),W=vp.width,tc=await pg.getTextContent();
+  let c=null,ws=tc.items.filter(t=>t.str.trim()).map(t=>({t:t.str.replace(/[\x00-\x1f]/g,''),x:t.transform[4]*3,x1:(t.transform[4]+t.width)*3,y:vp.height-t.transform[5]*3}));
+  if(ws.length<30){c=document.createElement('canvas');c.width=W;c.height=vp.height;await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+   if(!ocr){ocr=await Tesseract.createWorker('ita');await ocr.setParameters({tessedit_pageseg_mode:'6'});cifre=await Tesseract.createWorker('ita');await cifre.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789,.- '})}
+   ws=(await ocr.recognize(c)).data.words.filter(w=>w.text!='|').map(w=>({t:w.text,x:w.bbox.x0,x1:w.bbox.x1,y:(w.bbox.y0+w.bbox.y1)/2}))}
+  const righe=[];ws.sort((a,b)=>a.y-b.y).forEach(w=>{const r=righe.at(-1);r&&w.y-r.y<14?r.w.push(w):righe.push({y:w.y,w:[w]})});
+  let cur=null;
+  for(const r of righe){const w=r.w.sort((a,b)=>a.x-b.x),s=w.map(v=>v.t).join(' ');
+   const sal=s.match(/Saldo (iniziale|finale).*?([+-])\s?(\d[\d. ]*,\s?\d\d)/i);
+   if(sal){const v=num(sal[3].replace(/ /g,''))*(sal[2]=='-'?-1:1);if(sal[1].toLowerCase()=='iniziale')R.ini??=v;else{R.fin=v;if(p>1){fine=true;break}}cur=null;continue}
+   if(p<=2&&R.diag.length<30)R.diag.push(w.map(v=>Math.round(v.x/W*100)+'-'+Math.round(v.x1/W*100)+':'+v.t.replace(/\d/g,'9').replace(/[a-z]/gi,'a')).join(' | '));
+   const d=s.match(/^(\d\d)\.(\d\d)\.(\d{4})\s+\d\d\.\d\d\.\d{4}/);
+   const desc=w.filter(v=>v.x>.23*W&&v.x<.62*W).map(v=>v.t).join(' ').replace(/^\*\s*/,'');
+   if(/^Totali/.test(desc)){cur=null;continue}
+   if(d){cur={data:`${d[3]}-${d[2]}-${d[1]}`,d:desc,v:imp(w,W)};
+    if(c)cur.v=await rileggi(cifre,c,r.y,W,cur.v);R.mov.push(cur)}
+   else if(cur&&desc&&!/Pagina \d/.test(s)){cur.d+=' '+desc;cur.v||=imp(w,W)}}
+ }
+ await ocr?.terminate();await cifre?.terminate();return R}
+const somma=a=>a.reduce((t,m)=>t+m.v,0),gruppi=(a,f)=>{const g={};a.forEach(m=>(g[f(m)]??=[]).push(m));return Object.entries(g)};
+const tab=r=>`<table>${r.join('')}</table>`,cel=v=>`<td class="n ${v<0?'r':'g'}">${eur(v)}</td>`;
+const barre=a=>{const g=gruppi(a,cat).map(([k,v])=>[k,somma(v)]).sort((x,y)=>Math.abs(y[1])-Math.abs(x[1])),M=Math.abs(g[0]?.[1])||1;return tab(g.map(([k,v])=>`<tr><td>${esc(k)}<i style="width:${Math.abs(v)/M*100}%"></i></td>${cel(v)}</tr>`))};
+const W={
+sintesi:['Sintesi',a=>tab([['Entrate',somma(a.filter(m=>m.v>0))],['Uscite',somma(a.filter(m=>m.v<0))],['Netto',somma(a)]].map(([k,v])=>`<tr><td>${k}</td>${cel(v)}</tr>`))+`<p>${a.length} movimenti</p>`+Object.values(S.files).filter(f=>f.mov.filter(m=>!m.v).length>f.mov.length/2).map(f=>`<p class="r">Importi non letti. Copia questo testo (cifre e lettere sono mascherate) e invialo:</p><textarea rows="6" style="width:100%">${esc((f.diag||[]).join('\n'))}</textarea>`).join('')+Object.entries(S.files).map(([n,f])=>{const x=f.ini==null||f.fin==null?null:f.fin-f.ini-somma(f.mov);return `<p class="${x!=null&&Math.abs(x)<.01?'g':'r'}">${esc(n)}: ${x==null?`<button data-s="${esc(n)}">inserisci il saldo finale</button>`:Math.abs(x)<.01?'quadra ✓':'scarto '+eur(x)+', controlla i movimenti'}</p>`}).join('')],
+saldo:['Andamento del saldo',()=>{const f=Object.values(S.files).sort((a,b)=>a.mov[0]?.data.localeCompare(b.mov[0]?.data));let t=f[0]?.ini||0;const g=gruppi(f.flatMap(x=>x.mov),m=>m.data).sort().map(([k,v])=>t+=somma(v));if(g.length<2)return'';const lo=Math.min(...g),hi=Math.max(...g);return `<svg viewBox="0 0 300 120"><polyline fill="none" stroke="#2196d8" stroke-width="2" points="${g.map((v,i)=>i/(g.length-1)*300+','+(115-(v-lo)/(hi-lo||1)*110)).join(' ')}"/></svg><p>Min ${eur(lo)} · Max ${eur(hi)} · calcolato sull’intero periodo</p>`}],
+mesi:['Confronto mensile',a=>tab(gruppi(a,m=>m.data.slice(0,7)).sort().map(([k,v])=>`<tr><td>${k}</td>${cel(somma(v.filter(m=>m.v>0)))}${cel(somma(v.filter(m=>m.v<0)))}${cel(somma(v))}</tr>`))],
+categorie:['Categorie',a=>'<b>Uscite</b>'+barre(a.filter(m=>m.v<0))+'<b>Entrate</b>'+barre(a.filter(m=>m.v>0))],
+contro:['Principali controparti',a=>tab(gruppi(a,chi).map(([k,v])=>[k,somma(v)]).sort((x,y)=>Math.abs(y[1])-Math.abs(x[1])).slice(0,15).map(([k,v])=>`<tr><td>${esc(k)}</td>${cel(v)}</tr>`))],
+ricorrenti:['Addebiti ricorrenti',a=>tab(gruppi(a.filter(m=>m.v<0),chi).filter(g=>g[1].length>2).map(([k,v])=>`<tr><td>${esc(k)} (${v.length})</td>${cel(somma(v)/v.length)}</tr>`))+'<small>Importo medio</small>'],
+movimenti:['Movimenti (tocca per correggere)',a=>tab(a.map(m=>`<tr data-i="${m.i}"><td>${m.data.slice(8)}/${m.data.slice(5,7)}</td><td>${esc(m.d.slice(0,80))}<br><small>${esc(cat(m))}</small></td>${cel(m.v)}</tr>`))]};
+let tutti=[],vis=[];
+function disegna(){
+ tutti=Object.values(S.files).flatMap(f=>f.mov).sort((a,b)=>a.data.localeCompare(b.data));tutti.forEach((m,i)=>Object.defineProperty(m,'i',{value:i,configurable:true}));
+ for(const [id,l,v] of [['#mese','Tutti i mesi',tutti.map(m=>m.data.slice(0,7))],['#cat','Tutte le categorie',tutti.map(cat)]]){const e=$(id),o=e.value;e.innerHTML=`<option value="">${l}</option>`+[...new Set(v)].sort().map(x=>`<option>${esc(x)}</option>`).join('');e.value=o}
+ vis=tutti.filter(m=>m.data.startsWith($('#mese').value)&&(!$('#cat').value||cat(m)==$('#cat').value)&&m.d.toLowerCase().includes($('#q').value.toLowerCase()));
+ $('#tog').innerHTML=U.ord.map(k=>`<label><input type="checkbox" data-t="${k}" ${U.off.includes(k)?'':'checked'}>${W[k][0].split(' (')[0]}</label> `).join('');
+ $('main').innerHTML=tutti.length?U.ord.filter(k=>!U.off.includes(k)).map(k=>`<section class="${U.wide.includes(k)?'w':''}"><h2><span>${W[k][0]}</span><button data-a="su" data-k="${k}">↑</button><button data-a="giu" data-k="${k}">↓</button><button data-a="w" data-k="${k}">⇔</button></h2>${W[k][1](vis)}</section>`).join(''):'<p>Carica un estratto conto PDF: resta sul tuo dispositivo.</p>'}
+const scambia=(a,x)=>a.includes(x)?a.splice(a.indexOf(x),1):a.push(x);
+$('#f').onchange=async e=>{for(const f of e.target.files){try{const r=await leggi(f);if(!r.mov.length)throw Error('nessun movimento riconosciuto');for(const [n,o] of Object.entries(S.files))if(o.mov[0]?.data==r.mov[0].data&&o.mov.at(-1).data==r.mov.at(-1).data)delete S.files[n];S.files[f.name]=r;save();$('#st').textContent=''}catch(x){$('#st').textContent='Errore: '+x.message}disegna()}e.target.value=''};
+$('#bar').oninput=e=>{if(e.target.dataset.t){scambia(U.off,e.target.dataset.t);save()}disegna()};
+$('main').onclick=e=>{const z=e.target.closest('[data-s]');if(z){const f=S.files[z.dataset.s];for(const [k,t] of [['ini','iniziale'],['fin','finale']]){const x=prompt('Saldo '+t,f[k]??'');if(x&&!isNaN(num(x)))f[k]=num(x)}save();disegna();return}const b=e.target.closest('[data-a]'),r=e.target.closest('tr[data-i]');
+ if(b){const k=b.dataset.k,i=U.ord.indexOf(k),j=i+(b.dataset.a=='su'?-1:1);if(b.dataset.a=='w')scambia(U.wide,k);else if(U.ord[j])[U.ord[i],U.ord[j]]=[U.ord[j],U.ord[i]]}
+ else if(r){const m=tutti[r.dataset.i],v=prompt('Importo (negativo se addebito)',String(m.v).replace('.',','));if(v===null)return;const n=num(v);if(!isNaN(n))m.v=n;const c=prompt('Categoria (vale per tutta la controparte)',cat(m));if(c)S.regole[chi(m)]=c}else return;save();disegna()};
+$('#csv').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeffData;Descrizione;Categoria;Importo\n'+vis.map(m=>[m.data,'"'+m.d.replace(/"/g,'""')+'"',cat(m),String(m.v).replace('.',',')].join(';')).join('\n')],{type:'text/csv'}));a.download='movimenti.csv';a.click()};
+$('#del').onclick=()=>{if(confirm('Cancellare tutti i dati caricati?')){S.files={};save();disegna()}};
+navigator.serviceWorker?.register('sw.js');
+</script><script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script><script src="firebase-config.js"></script><script src="extra.js"></script></body></html>
