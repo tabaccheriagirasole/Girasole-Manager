@@ -66,8 +66,18 @@ function ascolta(k){let primo=true;col(k).onSnapshot({includeMetadataChanges:tru
  for(const m of ['app','auth','firestore'])await new Promise((ok,no)=>{const s=document.createElement('script');s.src=`https://www.gstatic.com/firebasejs/10.12.2/firebase-${m}-compat.js`;s.onload=ok;s.onerror=no;document.head.append(s)});
  firebase.initializeApp(c);db=firebase.firestore();const au=firebase.auth();
  au.onAuthStateChanged(u=>{if(u){if(S.uid&&S.uid!=u.uid)S.sy={};S.uid=uid=u.uid;pronti=0;K.forEach(ascolta)}else uid=null;$('#login').textContent=u?'Esci':'Accedi'});
- $('#login').onclick=()=>{if(uid)return au.signOut().then(()=>location.reload());const m=prompt('Email (lascia vuoto per accedere con Google)');if(m===null)return;
-  (m?au.signInWithEmailAndPassword(m,prompt('Password')):au.signInWithPopup(new firebase.auth.GoogleAuthProvider())).catch(errore)}})();
+ // schermata di accesso
+ const d=document.createElement('dialog');d.id='acc';d.innerHTML=`<form><img src="icon-192.png" alt="" width="72"><h2>Girasole-Manager</h2><button type="button" id="gg">Accedi con Google</button><p>oppure</p><input name="email" type="email" autocomplete="username" placeholder="Email" required><input name="password" type="password" autocomplete="current-password" placeholder="Password" required><button>Accedi</button><p id="err" role="alert"></p><button type="button" id="rec">Password dimenticata?</button><button type="button" id="no">Continua senza accedere</button></form>`;document.body.append(d);
+ const st=document.createElement('style');st.textContent='#acc{width:min(320px,86vw);border:0;border-radius:18px;box-shadow:0 12px 40px #0008;text-align:center}#acc::backdrop{background:#0b2f4fcc}#acc form{display:flex;flex-direction:column;align-items:stretch;gap:10px}#acc img{align-self:center}#acc h2,#acc p{margin:0}#acc button[type=submit],#acc form>button:not([type]){background:#2196d8;color:#fff;font-weight:700}#err{color:#e0533f}';document.head.append(st);
+ const f=d.querySelector('form'),mostra=x=>f.querySelector('#err').textContent=x;
+ const prova=p=>{mostra('Attendi…');p.then(()=>{d.close();f.reset();mostra('')}).catch(e=>mostra({'auth/invalid-credential':'Email o password non corretti.','auth/wrong-password':'Password non corretta.','auth/user-not-found':'Utente non trovato.','auth/popup-blocked':'Il browser ha bloccato la finestra di Google: consenti i popup e riprova.','auth/popup-closed-by-user':'Finestra di Google chiusa prima di terminare.','auth/unauthorized-domain':'Questo indirizzo non è tra i domini autorizzati in Firebase.','auth/network-request-failed':'Connessione assente.'}[e.code]||e.message))};
+ f.onsubmit=e=>{e.preventDefault();prova(au.signInWithEmailAndPassword(f.email.value.trim(),f.password.value))};
+ f.querySelector('#gg').onclick=()=>prova(au.signInWithPopup(new firebase.auth.GoogleAuthProvider()));
+ f.querySelector('#rec').onclick=()=>{const m=f.email.value.trim();if(!m)return mostra('Scrivi prima la tua email.');au.sendPasswordResetEmail(m).then(()=>mostra('Se l’indirizzo è registrato, riceverai un’email.')).catch(e=>mostra(e.message))};
+ f.querySelector('#no').onclick=()=>d.close();
+ $('#login').onclick=()=>{if(uid)return au.signOut().then(()=>location.reload());mostra('');d.showModal()};
+ const via=au.onAuthStateChanged(u=>{via();if(!u)d.showModal()});
+})();
 // esportazione PDF
 const soldi=v=>v.toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2}),giorno=d=>d.replace(/-/g,'/');
 function foglio(pdf,head,body){pdf.autoTable({head:[head],body,startY:(pdf.lastAutoTable?.finalY||20)+6,styles:{fontSize:8},headStyles:{fillColor:[11,79,138]}})}
